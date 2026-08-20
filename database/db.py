@@ -1,10 +1,12 @@
 import sqlite3
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
-from task import Task
-from lecture import Lecture
-from exercise import Exercise
-from project import Project
+from models.task import Task
+from models.lecture import Lecture
+from models.exercise import Exercise
+from models.project import Project
+from models.exam import Exam
+from models.todo import Todo
 
 
 def get_connection() -> sqlite3.Connection:
@@ -12,9 +14,25 @@ def get_connection() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     return conn
 
+def week_start(d: date) -> str:
+    """Return the ISO date (YYYY-MM-DD) of the Monday of the week containing d."""
+    monday = d - timedelta(days=d.weekday())
+    return monday.isoformat()
+
 def init_db():
     with get_connection() as conn:
         cur = conn.cursor()
+
+        # Migrate a pre-week-aware todos table (created before this column
+        # existed) by rebuilding it, since it was still empty in practice.
+        cur.execute("PRAGMA table_info(todos)")
+        existing_todo_cols = {row[1] for row in cur.fetchall()}
+        if existing_todo_cols and "week_start" not in existing_todo_cols:
+            cur.execute("SELECT COUNT(*) FROM todos")
+            if cur.fetchone()[0] == 0:
+                cur.execute("DROP TABLE todos")
+            else:
+                cur.execute("ALTER TABLE todos ADD COLUMN week_start TEXT NOT NULL DEFAULT ''")
 
         cur.execute("""
             CREATE TABLE IF NOT EXISTS tasks (
@@ -61,11 +79,37 @@ def init_db():
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 course TEXT NOT NULL,
                 description TEXT NOT NULL,
-                all_day INTEGER NOT NULL, 
+                all_day INTEGER NOT NULL,
                 start TEXT NOT NULL,
                 end TEXT NOT NULL,
                 created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 UNIQUE(course, start, end)
+            );
+        """)
+
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS exams (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                course TEXT NOT NULL,
+                description TEXT NOT NULL,
+                all_day INTEGER NOT NULL,
+                start TEXT NOT NULL,
+                end TEXT NOT NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(course, start, end)
+            );
+        """)
+
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS todos (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                subject TEXT NOT NULL,
+                title TEXT NOT NULL,
+                notes TEXT NOT NULL,
+                week_start TEXT NOT NULL,
+                done INTEGER NOT NULL DEFAULT 0,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(subject, title, week_start)
             );
         """)
 
@@ -126,6 +170,34 @@ def insert_project(p: Project):
             p.end.isoformat() if isinstance(p.end, datetime) else p.end
         ))
 
+def insert_exam(e: Exam):
+    with get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute("""
+            INSERT OR IGNORE INTO exams (course, description, all_day, start, end)
+            VALUES (?, ?, ?, ?, ?)
+        """, (
+            e.course,
+            e.description,
+            e.all_day,
+            e.start.isoformat() if isinstance(e.start, datetime) else e.start,
+            e.end.isoformat() if isinstance(e.end, datetime) else e.end
+        ))
+
+def insert_todo(t: Todo):
+    with get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute("""
+            INSERT OR IGNORE INTO todos (subject, title, notes, week_start, done)
+            VALUES (?, ?, ?, ?, ?)
+        """, (
+            t.subject,
+            t.title,
+            t.notes,
+            t.week_start,
+            int(t.done)
+        ))
+
 def get_tasks() -> list[dict]:
     with get_connection() as conn:
         cur = conn.cursor()
@@ -148,6 +220,24 @@ def get_projects() -> list[dict]:
     with get_connection() as conn:
         cur = conn.cursor()
         rows = cur.execute("SELECT * FROM projects").fetchall()
+        return [dict(r) for r in rows]
+
+def get_exams() -> list[dict]:
+    with get_connection() as conn:
+        cur = conn.cursor()
+        rows = cur.execute("SELECT * FROM exams").fetchall()
+        return [dict(r) for r in rows]
+
+def get_todos(week_start: str | None = None) -> list[dict]:
+    with get_connection() as conn:
+        cur = conn.cursor()
+        if week_start is None:
+            rows = cur.execute("SELECT * FROM todos").fetchall()
+        else:
+            rows = cur.execute(
+                "SELECT * FROM todos WHERE week_start = ?",
+                (week_start,)
+            ).fetchall()
         return [dict(r) for r in rows]
 
 def get_tasks_as_objects() -> list[Task]:
@@ -220,6 +310,23 @@ def get_projects_as_objects() -> list[Project]:
 
         return projects
 
+def get_exams_as_objects() -> list[Exam]:
+    with get_connection() as conn:
+        cur = conn.cursor()
+        rows = cur.execute("SELECT * FROM exams").fetchall()
+        exams = []
+
+        for row in rows:
+            exams.append(Exam(
+                course=row["course"],
+                description=row["description"],
+                all_day=bool(row["all_day"]),
+                start=datetime.fromisoformat(row["start"]),
+                end=datetime.fromisoformat(row["end"])
+            ))
+
+        return exams
+
 def update_task(
     task_id: int,
     title: str,
@@ -289,6 +396,33 @@ def update_project(
         """, (course, description, all_day, start, end, project_id)
         )
 
+def update_exam(
+    exam_id: int,
+    course: str,
+    description: str,
+    all_day: bool,
+    start: str,
+    end: str
+):
+    with get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute("""
+            UPDATE exams
+            SET course = ?, description = ?, all_day = ?, start = ?, end = ?
+            WHERE id = ?
+        """, (course, description, all_day, start, end, exam_id)
+        )
+
+def set_todo_done(todo_id: int, done: bool):
+    with get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute("""
+            UPDATE todos
+            SET done = ?
+            WHERE id = ?
+        """, (int(done), todo_id)
+        )
+
 def delete_task(task_id: int):
     with get_connection() as conn:
         cur = conn.cursor()
@@ -319,4 +453,20 @@ def delete_project(project_id: int):
         cur.execute(
             "DELETE FROM projects WHERE id = ?",
             (project_id,)
+        )
+
+def delete_exam(exam_id: int):
+    with get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            "DELETE FROM exams WHERE id = ?",
+            (exam_id,)
+        )
+
+def delete_todo(todo_id: int):
+    with get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            "DELETE FROM todos WHERE id = ?",
+            (todo_id,)
         )

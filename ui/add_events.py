@@ -3,11 +3,12 @@ import time
 
 import streamlit as st
 
-import db
-from task import Task
-from lecture import Lecture
-from exercise import Exercise
-from project import Project
+from database import db
+from models.task import Task
+from models.lecture import Lecture
+from models.exercise import Exercise
+from models.project import Project
+from models.exam import Exam
 
 
 def add_object(
@@ -164,13 +165,43 @@ def add_object(
             time.sleep(1)
             st.rerun()
 
+    elif event == "Exam":
+        if repeat_weekly:
+            for i in range(int(repeat_weeks)):
+                delta = datetime.timedelta(weeks=i)
+                exam = Exam(
+                    course=title.strip(),
+                    description=description.strip(),
+                    all_day=all_day,
+                    start=start_dt + delta,
+                    end=end_dt + delta
+                )
+                db.insert_exam(exam)
+
+            st.success(f"Exams added (weekly x {int(repeat_weeks)})")
+            time.sleep(1)
+            st.rerun()
+
+        else:
+            exam = Exam(
+                course=title.strip(),
+                description=description.strip(),
+                all_day=all_day,
+                start=start_dt,
+                end=end_dt
+            )
+            db.insert_exam(exam)
+            st.success("Exam added")
+            time.sleep(1)
+            st.rerun()
+
     else:
         st.error("Unknown event type")
 
 def add_events():
     event = st.selectbox(
         label="Event:",
-        options=["Task", "Lecture", "Exercise", "Project"],
+        options=["Task", "Lecture", "Exercise", "Project", "Exam"],
         index=None,
         placeholder="Select event type"
     )
