@@ -89,6 +89,8 @@ def todo_list():
     )
     ordered_subjects = named_subjects + (["General"] if "General" in groups else [])
 
+    next_week_start_iso = (monday + timedelta(weeks=1)).isoformat()
+
     for subject_name in ordered_subjects:
         items = groups[subject_name]
         items.sort(key=lambda t: (bool(t.get("done")), t.get("id")))
@@ -97,7 +99,9 @@ def todo_list():
 
         with st.expander(f"{subject_name} ({done_count}/{len(items)})", expanded=True):
             for item in items:
-                col_check, col_delete = st.columns([0.9, 0.1])
+                col_check, col_edit, col_forward, col_delete = st.columns(
+                    [0.82, 0.06, 0.06, 0.06], gap="small"
+                )
 
                 with col_check:
                     checked = st.checkbox(
@@ -108,11 +112,84 @@ def todo_list():
                     if item.get("notes"):
                         st.caption(item["notes"])
 
+                with col_edit:
+                    if st.button(
+                        "✎", key=f"edit_todo_{item['id']}", help="Edit",
+                        use_container_width=True
+                    ):
+                        currently_editing = st.session_state.get("editing_todo_id")
+                        st.session_state.editing_todo_id = (
+                            None if currently_editing == item["id"] else item["id"]
+                        )
+
+                with col_forward:
+                    if st.button(
+                        "→", key=f"next_todo_{item['id']}", help="Copy to next week",
+                        use_container_width=True
+                    ):
+                        next_todo = Todo(
+                            subject=item.get("subject") or "",
+                            title=item["title"],
+                            notes=item.get("notes") or "",
+                            week_start=next_week_start_iso
+                        )
+                        db.insert_todo(next_todo)
+                        st.rerun()
+
                 with col_delete:
-                    if st.button("✕", key=f"del_todo_{item['id']}"):
+                    if st.button(
+                        "✕", key=f"del_todo_{item['id']}", help="Delete",
+                        use_container_width=True
+                    ):
                         db.delete_todo(item["id"])
                         st.rerun()
 
                 if checked != bool(item.get("done")):
                     db.set_todo_done(item["id"], checked)
                     st.rerun()
+
+                if st.session_state.get("editing_todo_id") == item["id"]:
+                    edit_subject = st.text_input(
+                        label="Subject:",
+                        value=item.get("subject") or "",
+                        key=f"edit_subject_{item['id']}"
+                    )
+                    edit_title = st.text_input(
+                        label="To-do:",
+                        value=item["title"],
+                        key=f"edit_title_{item['id']}"
+                    )
+                    edit_notes = st.text_input(
+                        label="Notes:",
+                        value=item.get("notes") or "",
+                        key=f"edit_notes_{item['id']}"
+                    )
+
+                    save_col, cancel_col = st.columns(2, gap="small")
+
+                    with save_col:
+                        if st.button(
+                            "Save", key=f"save_todo_{item['id']}", type="primary",
+                            use_container_width=True
+                        ):
+                            if not edit_title.strip():
+                                st.error("Please enter what needs to be done")
+                            else:
+                                db.update_todo(
+                                    item["id"],
+                                    edit_subject.strip(),
+                                    edit_title.strip(),
+                                    edit_notes.strip()
+                                )
+                                st.session_state.editing_todo_id = None
+                                st.rerun()
+
+                    with cancel_col:
+                        if st.button(
+                            "Cancel", key=f"cancel_todo_{item['id']}",
+                            use_container_width=True
+                        ):
+                            st.session_state.editing_todo_id = None
+                            st.rerun()
+
+                    st.divider()

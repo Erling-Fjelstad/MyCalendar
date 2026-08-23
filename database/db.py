@@ -413,6 +413,16 @@ def update_exam(
         """, (course, description, all_day, start, end, exam_id)
         )
 
+def update_todo(todo_id: int, subject: str, title: str, notes: str):
+    with get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute("""
+            UPDATE todos
+            SET subject = ?, title = ?, notes = ?
+            WHERE id = ?
+        """, (subject, title, notes, todo_id)
+        )
+
 def set_todo_done(todo_id: int, done: bool):
     with get_connection() as conn:
         cur = conn.cursor()
