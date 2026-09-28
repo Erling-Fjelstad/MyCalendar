@@ -120,51 +120,74 @@ def my_calendar():
         })
 
     # Color tokens: a validated, colorblind-safe categorical palette
-    # (fixed hue order) with a light-tint background + solid accent per
-    # category, and dark-mode equivalents via prefers-color-scheme.
-    custom_css = """
+    # (fixed hue order) with a tinted background + solid accent per
+    # category. Driven by Streamlit's actual active theme (st.context.theme)
+    # rather than the browser's prefers-color-scheme media query, since the
+    # calendar renders inside its own component iframe and can't be trusted
+    # to see the OS dark-mode signal the same way the host page does.
+    is_dark = st.context.theme.type != "light"
+
+    if is_dark:
+        theme_vars = """
+            .fc {
+                color-scheme: dark;
+
+                --cal-ink: #edf0f5;
+                --cal-ink-muted: #9aa2b1;
+                --cal-surface: #16181e;
+                --cal-surface-raised: #1c1f27;
+                --cal-grid-line: #2a2e38;
+                --cal-weekend: #1b1d24;
+                --cal-today: rgba(94, 155, 255, 0.10);
+
+                --cal-accent: #5e9bff;
+                --cal-now-line: #ff6767;
+
+                --cal-task-accent: #5e9bff;
+                --cal-task-bg: rgba(94, 155, 255, 0.16);
+                --cal-lecture-accent: #ff9a5a;
+                --cal-lecture-bg: rgba(255, 154, 90, 0.16);
+                --cal-exercise-accent: #4bd6a8;
+                --cal-exercise-bg: rgba(75, 214, 168, 0.16);
+                --cal-project-accent: #f0c419;
+                --cal-project-bg: rgba(240, 196, 25, 0.16);
+                --cal-exam-accent: #ff79b0;
+                --cal-exam-bg: rgba(255, 121, 176, 0.16);
+            }
+        """
+    else:
+        theme_vars = """
+            .fc {
+                color-scheme: light;
+
+                --cal-ink: #1f2328;
+                --cal-ink-muted: #6b7280;
+                --cal-surface: #ffffff;
+                --cal-surface-raised: #ffffff;
+                --cal-grid-line: #e8e9ec;
+                --cal-weekend: #f7f8fa;
+                --cal-today: rgba(42, 120, 214, 0.07);
+
+                --cal-accent: #2a78d6;
+                --cal-now-line: #e34948;
+
+                --cal-task-accent: #2a78d6;
+                --cal-task-bg: #eaf2fc;
+                --cal-lecture-accent: #eb6834;
+                --cal-lecture-bg: #fdece4;
+                --cal-exercise-accent: #1baf7a;
+                --cal-exercise-bg: #e6f7f0;
+                --cal-project-accent: #c98500;
+                --cal-project-bg: #fdf1dc;
+                --cal-exam-accent: #e0518f;
+                --cal-exam-bg: #fceef3;
+            }
+        """
+
+    custom_css = theme_vars + """
         .fc {
-            --cal-ink: #1f2328;
-            --cal-grid-line: #e8e9ec;
-            --cal-weekend: #fafafb;
-
-            --cal-task-accent: #2a78d6;
-            --cal-task-bg: #eaf2fc;
-            --cal-lecture-accent: #eb6834;
-            --cal-lecture-bg: #fdece4;
-            --cal-exercise-accent: #1baf7a;
-            --cal-exercise-bg: #e6f7f0;
-            --cal-project-accent: #eda100;
-            --cal-project-bg: #fdf1dc;
-            --cal-exam-accent: #e87ba4;
-            --cal-exam-bg: #fceef3;
-
-            --cal-surface: #ffffff;
-
             background: var(--cal-surface);
             color: var(--cal-ink);
-        }
-
-        @media (prefers-color-scheme: dark) {
-            .fc {
-                --cal-ink: #f2f2f0;
-                --cal-surface: #1a1a19;
-                --cal-grid-line: #302f2d;
-                --cal-weekend: #201f1e;
-
-                --cal-task-accent: #3987e5;
-                --cal-task-bg: #1c2a3b;
-                --cal-lecture-accent: #d95926;
-                --cal-lecture-bg: #35251c;
-                --cal-exercise-accent: #199e70;
-                --cal-exercise-bg: #16302a;
-                --cal-project-accent: #c98500;
-                --cal-project-bg: #362a10;
-                --cal-exam-accent: #d55181;
-                --cal-exam-bg: #3a2430;
-
-                background: var(--cal-surface);
-            }
         }
 
         .fc-toolbar-title {
@@ -179,33 +202,44 @@ def my_calendar():
             color: var(--cal-ink) !important;
             box-shadow: none !important;
             text-transform: capitalize !important;
+            border-radius: 8px !important;
+            transition: background 0.15s ease, border-color 0.15s ease;
         }
 
         .fc-button-primary:hover {
-            background: var(--cal-weekend) !important;
+            background: var(--cal-surface-raised) !important;
+            border-color: var(--cal-accent) !important;
         }
 
         .fc-button-primary.fc-button-active {
-            background: var(--cal-ink) !important;
-            color: var(--cal-surface) !important;
-            border-color: var(--cal-ink) !important;
+            background: var(--cal-accent) !important;
+            color: #0c1117 !important;
+            border-color: var(--cal-accent) !important;
         }
 
         .fc-theme-standard td, .fc-theme-standard th {
             border-color: var(--cal-grid-line);
         }
 
+        .fc-col-header-cell {
+            background: var(--cal-surface-raised);
+        }
+
+        .fc-timegrid-slot-label, .fc-col-header-cell-cushion {
+            color: var(--cal-ink-muted);
+        }
+
         .fc-day-today {
-            background: var(--cal-weekend) !important;
+            background: var(--cal-today) !important;
         }
 
         .fc-timegrid-now-indicator-line,
         .fc-timegrid-now-indicator-arrow {
-            border-color: #e34948;
+            border-color: var(--cal-now-line);
         }
 
         .fc-event-past {
-            opacity: 0.65;
+            opacity: 0.6;
         }
 
         .fc-event-time {
@@ -227,11 +261,16 @@ def my_calendar():
         .cal-event {
             border: none !important;
             border-left: 3px solid transparent !important;
-            border-radius: 6px !important;
-            padding: 2px 6px !important;
+            border-radius: 7px !important;
+            padding: 2px 7px !important;
             color: var(--cal-ink) !important;
-            box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
             overflow: hidden;
+            transition: filter 0.15s ease;
+        }
+
+        .cal-event:hover {
+            filter: brightness(1.12);
         }
 
         .cal-event .fc-event-main-frame {

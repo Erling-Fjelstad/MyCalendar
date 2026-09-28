@@ -240,6 +240,15 @@ def get_todos(week_start: str | None = None) -> list[dict]:
             ).fetchall()
         return [dict(r) for r in rows]
 
+def get_todo_subjects() -> list[str]:
+    """Distinct, non-empty subjects used on any past to-do, alphabetically."""
+    with get_connection() as conn:
+        cur = conn.cursor()
+        rows = cur.execute(
+            "SELECT DISTINCT subject FROM todos WHERE TRIM(subject) != ''"
+        ).fetchall()
+        return sorted((r[0] for r in rows), key=str.casefold)
+
 def get_tasks_as_objects() -> list[Task]:
     with get_connection() as conn:
         cur = conn.cursor()

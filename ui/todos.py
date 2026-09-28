@@ -34,6 +34,8 @@ def todo_list():
     with nav_label:
         st.markdown(f"**{monday.strftime('%b %d')} – {sunday.strftime('%b %d, %Y')}**")
 
+    known_subjects = db.get_todo_subjects()
+
     add_todo_toggle = st.toggle(
         label="Add to-do?",
         value=False,
@@ -41,11 +43,14 @@ def todo_list():
     )
 
     if add_todo_toggle:
-        subject = st.text_input(
+        subject = st.selectbox(
             label="Subject (optional):",
+            options=known_subjects,
+            index=None,
             placeholder="e.g. Math, Physics ...",
+            accept_new_options=True,
             key="todo_subject_input"
-        )
+        ) or ""
 
         title = st.text_input(
             label="To-do:",
@@ -93,7 +98,7 @@ def todo_list():
 
     for subject_name in ordered_subjects:
         items = groups[subject_name]
-        items.sort(key=lambda t: (bool(t.get("done")), t.get("id")))
+        items.sort(key=lambda t: (bool(t.get("done")), (t.get("title") or "").casefold()))
 
         done_count = sum(1 for t in items if t.get("done"))
 
@@ -149,11 +154,19 @@ def todo_list():
                     st.rerun()
 
                 if st.session_state.get("editing_todo_id") == item["id"]:
-                    edit_subject = st.text_input(
-                        label="Subject:",
-                        value=item.get("subject") or "",
-                        key=f"edit_subject_{item['id']}"
+                    current_subject = item.get("subject") or ""
+                    subject_index = (
+                        known_subjects.index(current_subject)
+                        if current_subject in known_subjects else None
                     )
+                    edit_subject = st.selectbox(
+                        label="Subject:",
+                        options=known_subjects,
+                        index=subject_index,
+                        placeholder="e.g. Math, Physics ...",
+                        accept_new_options=True,
+                        key=f"edit_subject_{item['id']}"
+                    ) or ""
                     edit_title = st.text_input(
                         label="To-do:",
                         value=item["title"],
