@@ -1,5 +1,10 @@
+import os
 import sqlite3
-from datetime import date, datetime, timedelta
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import date, datetime, time, timedelta
+from pathlib import Path
+from typing import Any
 
 from models.task import Task
 from models.lecture import Lecture
@@ -9,10 +14,71 @@ from models.exam import Exam
 from models.todo import Todo
 
 
-def get_connection() -> sqlite3.Connection:
-    conn = sqlite3.connect("mycalendar.db")
+# Anchor the database to the project root instead of the current working
+# directory, so every launcher (Streamlit, the MCP server, ...) uses the same
+# file. MYCALENDAR_DB can point at another file, e.g. a copy for testing.
+DB_PATH = Path(
+    os.environ.get("MYCALENDAR_DB")
+    or Path(__file__).resolve().parent.parent / "mycalendar.db"
+).expanduser()
+
+# Columns of each table's UNIQUE constraint. Inserts use INSERT OR IGNORE, so a
+# row clashing on these columns is silently skipped by SQLite.
+UNIQUE_KEYS: dict[str, tuple[str, ...]] = {
+    "tasks": ("title", "start", "end"),
+    "lectures": ("course", "start", "end"),
+    "exercises": ("course", "start", "end"),
+    "projects": ("course", "start", "end"),
+    "exams": ("course", "start", "end"),
+    "todos": ("subject", "title", "week_start"),
+}
+
+
+@contextmanager
+def get_connection() -> Iterator[sqlite3.Connection]:
+    """Open a connection that commits on success, rolls back on error and is
+    always closed. Every call gets its own connection; none are shared."""
+    conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
+def _iso(value: Any) -> Any:
+    return value.isoformat() if isinstance(value, (datetime, date)) else value
+
+
+def _check_table(table: str) -> None:
+    if table not in UNIQUE_KEYS:
+        raise ValueError(f"Unknown table: {table!r}")
+
+
+def _inserted_id(cur: sqlite3.Cursor) -> int | None:
+    """Id of the row just inserted, or None if INSERT OR IGNORE skipped it."""
+    return cur.lastrowid if cur.rowcount == 1 else None
+
+
+def get_by_id(table: str, row_id: int) -> dict | None:
+    """Return one row as a dict, or None if no row has that id."""
+    _check_table(table)
+    with get_connection() as conn:
+        row = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (row_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def find_duplicate(table: str, item: Any) -> dict | None:
+    """Return the existing row that has the same UNIQUE-key values as `item`
+    (a model object), i.e. the row that would make an insert of it be ignored."""
+    _check_table(table)
+    cols = UNIQUE_KEYS[table]
+    where = " AND ".join(f'"{c}" = ?' for c in cols)
+    values = tuple(_iso(getattr(item, c)) for c in cols)
+    with get_connection() as conn:
+        row = conn.execute(f"SELECT * FROM {table} WHERE {where}", values).fetchone()
+        return dict(row) if row else None
 
 def week_start(d: date) -> str:
     """Return the ISO date (YYYY-MM-DD) of the Monday of the week containing d."""
@@ -113,7 +179,10 @@ def init_db():
             );
         """)
 
-def insert_task(t: Task):
+# The insert_* functions return the new row's id, or None when the row was not
+# inserted because one with the same UNIQUE-key values already exists.
+
+def insert_task(t: Task) -> int | None:
     with get_connection() as conn:
         cur = conn.cursor()
         cur.execute("""
@@ -123,12 +192,13 @@ def insert_task(t: Task):
             t.title,
             t.description,
             t.all_day,
-            t.start.isoformat() if isinstance(t.start, datetime) else t.start,
-            t.end.isoformat() if isinstance(t.end, datetime) else t.end,
+            _iso(t.start),
+            _iso(t.end),
             t.status
         ))
+        return _inserted_id(cur)
 
-def insert_lecture(l: Lecture):
+def insert_lecture(l: Lecture) -> int | None:
     with get_connection() as conn:
         cur = conn.cursor()
         cur.execute("""
@@ -138,11 +208,12 @@ def insert_lecture(l: Lecture):
             l.course,
             l.description,
             l.all_day,
-            l.start.isoformat() if isinstance(l.start, datetime) else l.start,
-            l.end.isoformat() if isinstance(l.end, datetime) else l.end
+            _iso(l.start),
+            _iso(l.end)
         ))
+        return _inserted_id(cur)
 
-def insert_exercise(e: Exercise):
+def insert_exercise(e: Exercise) -> int | None:
     with get_connection() as conn:
         cur = conn.cursor()
         cur.execute("""
@@ -152,11 +223,12 @@ def insert_exercise(e: Exercise):
             e.course,
             e.description,
             e.all_day,
-            e.start.isoformat() if isinstance(e.start, datetime) else e.start,
-            e.end.isoformat() if isinstance(e.end, datetime) else e.end
+            _iso(e.start),
+            _iso(e.end)
         ))
+        return _inserted_id(cur)
 
-def insert_project(p: Project):
+def insert_project(p: Project) -> int | None:
     with get_connection() as conn:
         cur = conn.cursor()
         cur.execute("""
@@ -166,11 +238,12 @@ def insert_project(p: Project):
             p.course,
             p.description,
             p.all_day,
-            p.start.isoformat() if isinstance(p.start, datetime) else p.start,
-            p.end.isoformat() if isinstance(p.end, datetime) else p.end
+            _iso(p.start),
+            _iso(p.end)
         ))
+        return _inserted_id(cur)
 
-def insert_exam(e: Exam):
+def insert_exam(e: Exam) -> int | None:
     with get_connection() as conn:
         cur = conn.cursor()
         cur.execute("""
@@ -180,11 +253,12 @@ def insert_exam(e: Exam):
             e.course,
             e.description,
             e.all_day,
-            e.start.isoformat() if isinstance(e.start, datetime) else e.start,
-            e.end.isoformat() if isinstance(e.end, datetime) else e.end
+            _iso(e.start),
+            _iso(e.end)
         ))
+        return _inserted_id(cur)
 
-def insert_todo(t: Todo):
+def insert_todo(t: Todo) -> int | None:
     with get_connection() as conn:
         cur = conn.cursor()
         cur.execute("""
@@ -197,36 +271,58 @@ def insert_todo(t: Todo):
             t.week_start,
             int(t.done)
         ))
+        return _inserted_id(cur)
 
-def get_tasks() -> list[dict]:
-    with get_connection() as conn:
-        cur = conn.cursor()
-        rows = cur.execute("SELECT * FROM tasks").fetchall()
-        return [dict(r) for r in rows]
-    
-def get_lectures() -> list[dict]:
-    with get_connection() as conn:
-        cur = conn.cursor()
-        rows = cur.execute("SELECT * FROM lectures").fetchall()
-        return [dict(r) for r in rows]    
+def _parse_stored_datetime(value: Any) -> datetime | None:
+    """Parse a stored start/end value; timezone info is dropped so naive and
+    aware values compare by wall-clock time. Returns None if unparseable."""
+    try:
+        dt = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return dt.replace(tzinfo=None)
 
-def get_exercises() -> list[dict]:
-    with get_connection() as conn:
-        cur = conn.cursor()
-        rows = cur.execute("SELECT * FROM exercises").fetchall()
-        return [dict(r) for r in rows]
+def _overlaps(row: dict, range_start: datetime | None, range_end: datetime | None) -> bool:
+    """True if the event [start, end] overlaps [range_start, range_end).
+    Rows whose dates can't be parsed are kept rather than silently hidden."""
+    start = _parse_stored_datetime(row["start"])
+    end = _parse_stored_datetime(row["end"])
+    if start is None or end is None:
+        return True
+    if range_end is not None and start >= range_end:
+        return False
+    if range_start is not None and start < range_start and end <= range_start:
+        return False
+    return True
 
-def get_projects() -> list[dict]:
+def _get_events(table: str, start_date: date | None, end_date: date | None) -> list[dict]:
+    """All rows of an event table, optionally limited to events that overlap
+    the whole days start_date..end_date (both inclusive, both optional)."""
+    _check_table(table)
     with get_connection() as conn:
-        cur = conn.cursor()
-        rows = cur.execute("SELECT * FROM projects").fetchall()
-        return [dict(r) for r in rows]
+        rows = [dict(r) for r in conn.execute(f"SELECT * FROM {table} ORDER BY id")]
 
-def get_exams() -> list[dict]:
-    with get_connection() as conn:
-        cur = conn.cursor()
-        rows = cur.execute("SELECT * FROM exams").fetchall()
-        return [dict(r) for r in rows]
+    if start_date is None and end_date is None:
+        return rows
+
+    range_start = datetime.combine(start_date, time.min) if start_date else None
+    range_end = datetime.combine(end_date + timedelta(days=1), time.min) if end_date else None
+    return [r for r in rows if _overlaps(r, range_start, range_end)]
+
+def get_tasks(start_date: date | None = None, end_date: date | None = None) -> list[dict]:
+    return _get_events("tasks", start_date, end_date)
+
+def get_lectures(start_date: date | None = None, end_date: date | None = None) -> list[dict]:
+    return _get_events("lectures", start_date, end_date)
+
+def get_exercises(start_date: date | None = None, end_date: date | None = None) -> list[dict]:
+    return _get_events("exercises", start_date, end_date)
+
+def get_projects(start_date: date | None = None, end_date: date | None = None) -> list[dict]:
+    return _get_events("projects", start_date, end_date)
+
+def get_exams(start_date: date | None = None, end_date: date | None = None) -> list[dict]:
+    return _get_events("exams", start_date, end_date)
 
 def get_todos(week_start: str | None = None) -> list[dict]:
     with get_connection() as conn:
@@ -432,7 +528,10 @@ def update_todo(todo_id: int, subject: str, title: str, notes: str):
         """, (subject, title, notes, todo_id)
         )
 
-def set_todo_done(todo_id: int, done: bool):
+# set_todo_done and the delete_* functions return True if a row with the given
+# id existed (and was updated/deleted), and False if there was no such row.
+
+def set_todo_done(todo_id: int, done: bool) -> bool:
     with get_connection() as conn:
         cur = conn.cursor()
         cur.execute("""
@@ -441,51 +540,30 @@ def set_todo_done(todo_id: int, done: bool):
             WHERE id = ?
         """, (int(done), todo_id)
         )
+        # SQLite counts every row the WHERE matched, even one whose done value
+        # was already this, so this is 0 only when the id doesn't exist.
+        return cur.rowcount > 0
 
-def delete_task(task_id: int):
+def _delete_by_id(table: str, row_id: int) -> bool:
+    _check_table(table)
     with get_connection() as conn:
-        cur = conn.cursor()
-        cur.execute(
-            "DELETE FROM tasks WHERE id = ?", 
-            (task_id,)
-        )
+        cur = conn.execute(f"DELETE FROM {table} WHERE id = ?", (row_id,))
+        return cur.rowcount > 0
 
-def delete_lecture(lecture_id: int):
-    with get_connection() as conn:
-        cur = conn.cursor()
-        cur.execute(
-            "DELETE FROM lectures WHERE id = ?",
-            (lecture_id,)  
-        )
+def delete_task(task_id: int) -> bool:
+    return _delete_by_id("tasks", task_id)
 
-def delete_exercise(exercise_id: int):
-    with get_connection() as conn:
-        cur = conn.cursor()
-        cur.execute(
-            "DELETE FROM exercises WHERE id = ?",
-            (exercise_id,)  
-        )
+def delete_lecture(lecture_id: int) -> bool:
+    return _delete_by_id("lectures", lecture_id)
 
-def delete_project(project_id: int):
-    with get_connection() as conn:
-        cur = conn.cursor()
-        cur.execute(
-            "DELETE FROM projects WHERE id = ?",
-            (project_id,)
-        )
+def delete_exercise(exercise_id: int) -> bool:
+    return _delete_by_id("exercises", exercise_id)
 
-def delete_exam(exam_id: int):
-    with get_connection() as conn:
-        cur = conn.cursor()
-        cur.execute(
-            "DELETE FROM exams WHERE id = ?",
-            (exam_id,)
-        )
+def delete_project(project_id: int) -> bool:
+    return _delete_by_id("projects", project_id)
 
-def delete_todo(todo_id: int):
-    with get_connection() as conn:
-        cur = conn.cursor()
-        cur.execute(
-            "DELETE FROM todos WHERE id = ?",
-            (todo_id,)
-        )
+def delete_exam(exam_id: int) -> bool:
+    return _delete_by_id("exams", exam_id)
+
+def delete_todo(todo_id: int) -> bool:
+    return _delete_by_id("todos", todo_id)
